@@ -86,11 +86,14 @@ window.__bdgPluginRegister(function activate(api) {
   }
 
   function noteFromMarker(m) {
+    var time = beatToTriple(m.beat, 192);
     return {
       type: 1,
       above: 1, // 音符从判定线上方落入（之前的 below 方向是反的）
-      startTime: beatToTriple(m.beat, 192),
-      endTime: [0, 0, 1],
+      startTime: time,
+      // 非 Hold 音符的 endTime 应与 startTime 相同（RPEN createNote 的默认行为）。
+      // Phira 计算谱面总时长时会读取所有音符的 endTime，写 [0,0,1] 会让时长被低估。
+      endTime: time.slice(),
       positionX: 0, // 音符坐标不分散，保持判定线中线
       yOffset: -10,
       alpha: 255,
@@ -101,31 +104,47 @@ window.__bdgPluginRegister(function activate(api) {
     };
   }
 
-  // 判定线：滚动流速设为 10（speedEvents start=end=10），并按 xPos 分散判定线 X 位置
+  // 判定线：字段顺序与 RPEN 0.14.x 的 createLine/createEvent 默认值对齐。
+  // 滚动流速设为 10（speedEvents start=end=10），并按 xPos 分散判定线 X 位置。
   function judgeLine(name, notes, maxBeat, xPos) {
     var end = beatToTriple(Math.max(maxBeat, 1), 192);
+    var constantEvent = function (value) {
+      return {
+        startTime: [0, 0, 1],
+        endTime: end.slice(),
+        start: value,
+        end: value,
+        easingType: 1,
+        easingLeft: 0,
+        easingRight: 1,
+        bezier: 0,
+        bezierPoints: [0, 0, 1, 1],
+        linkgroup: 0,
+      };
+    };
     return {
       Name: name,
+      Group: 0,
       Texture: "line.png",
+      bpmfactor: 1,
       father: -1,
-      rotateWithFather: false,
+      rotateWithFather: true,
+      isCover: 1,
+      zOrder: 0,
+      anchor: [0.5, 0.5],
+      isGif: false,
       eventLayers: [
         {
-          speedEvents: [
-            { easingType: 1, startTime: [0, 0, 1], endTime: end, start: 10, end: 10 },
-          ],
-          moveXEvents: [
-            { easingType: 1, startTime: [0, 0, 1], endTime: end, start: xPos, end: xPos },
-          ],
+          moveXEvents: [constantEvent(xPos)],
+          moveYEvents: [constantEvent(0)],
+          rotateEvents: [constantEvent(0)],
+          alphaEvents: [constantEvent(255)],
+          speedEvents: [constantEvent(10)],
         },
       ],
+      extended: {},
       notes: notes,
-      isCover: 0,
-      zOrder: 0,
-      posControl: [],
-      sizeControl: [],
-      alphaControl: [],
-      yControl: [],
+      numOfNotes: notes.length,
     };
   }
 
@@ -151,7 +170,9 @@ window.__bdgPluginRegister(function activate(api) {
       .replace(/-+/g, "-")
       .replace(/^-+|-+$/g, "")) || "chart";
   }
-  function chartBase(s) { return sanitizeName(val(nameInput) || s.name); }
+  // 展示名：保留用户输入的原始曲名（不参与文件名转义），与 RPEN 的 META.name 一致
+  function displayName(s) { return String(val(nameInput) || s.name || "").trim(); }
+  function chartBase(s) { return sanitizeName(displayName(s)); }
 
   function extOf(p) {
     var n = baseName(p);
@@ -163,8 +184,8 @@ window.__bdgPluginRegister(function activate(api) {
     var bpm = s.baseBpm || 120;
     var offset = Math.round(s.offsetMs || 0);
     var base = chartBase(s);
-    var audioName = base + extOf(audioPath);
-    var illName = base + extOf(illustrationPath);
+    var audioName = extOf(audioPath) ? base + extOf(audioPath) : "";
+    var illName = extOf(illustrationPath) ? base + extOf(illustrationPath) : "";
 
     var byTime = function (a, b) { return a.beat - b.beat; };
     var judgeLines = [];
@@ -183,8 +204,10 @@ window.__bdgPluginRegister(function activate(api) {
 
     var meta = {
       offset: offset,
-      RPEVersion: 160,
-      name: base,
+      // 与 RPEN 0.14.x 新谱默认版本一致；Phira 在 >=170 时使用新的流速缓动语义。
+      // BDG 目前只导出常量流速事件（start=end），因此 160→170 不会改变现有播放效果。
+      RPEVersion: 170,
+      name: displayName(s) || base,
       level: val(levelInput),
       charter: val(charterInput),
       composer: val(composerInput),
@@ -196,19 +219,30 @@ window.__bdgPluginRegister(function activate(api) {
     return {
       META: meta,
       BPMList: [{ bpm: bpm, startTime: [0, 0, 1] }],
+      judgeLineGroup: ["Default"],
       judgeLineList: judgeLines,
+      blockAreaList: [],
     };
   }
 
+  // RPE 标准键名（Picture/Composer/Charter/Illustration）与 RPEN 的 packageInfo 对齐，
+  // 同时额外写一行 Illustrator：Phira 的 info.txt 解析器只认 Illustrator，不认 Illustration。
+  // 其余工具若同时存在两行，会忽略自己不认识的键，因此可以两者兼容。
   function buildInfoTxt(s, audioPath) {
     var base = chartBase(s);
-    var lines = ["#", "Name: " + base];
-    if (extOf(audioPath)) lines.push("Song: " + base + extOf(audioPath));
-    lines.push("Chart: " + base + ".json");
-    if (extOf(illustrationPath)) lines.push("Image: " + base + extOf(illustrationPath));
-    if (val(levelInput)) lines.push("Level: " + val(levelInput));
-    if (val(composerInput)) lines.push("Artist: " + val(composerInput));
-    if (val(charterInput)) lines.push("Charter: " + val(charterInput));
+    var song = extOf(audioPath) ? base + extOf(audioPath) : "";
+    var picture = extOf(illustrationPath) ? base + extOf(illustrationPath) : "";
+    var lines = [
+      "#",
+      "Name: " + (displayName(s) || base),
+      "Song: " + song,
+      "Picture: " + picture,
+      "Chart: chart.json",
+      "Level: " + val(levelInput),
+      "Composer: " + val(composerInput),
+      "Charter: " + val(charterInput),
+      "Illustration: " + val(illustratorInput),
+    ];
     if (val(illustratorInput)) lines.push("Illustrator: " + val(illustratorInput));
     return lines.join("\n");
   }
@@ -235,9 +269,9 @@ window.__bdgPluginRegister(function activate(api) {
     else log("warning: 未选择曲绘，.pez 将不含配图");
 
     var base = chartBase(s);
-    var audioName = base + extOf(audioPath);
-    var illName = base + extOf(illustrationPath);
-    var chartName = base + ".json";
+    var audioName = extOf(audioPath) ? base + extOf(audioPath) : "";
+    var illName = extOf(illustrationPath) ? base + extOf(illustrationPath) : "";
+    var chartName = "chart.json";
     log("文件名基底: " + base);
 
     var chart = buildChart(s, audioPath);

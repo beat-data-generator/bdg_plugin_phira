@@ -12,7 +12,7 @@
 - 判定线随流速 `speed=10` 滚动；音符从判定线上方落入(`above:1`)。
 - 非合并模式下多条判定线在 X∈[-600,600] 均匀铺开（`moveXEvents`），音符坐标保持 `positionX:0`、`yOffset:-10`。
 - META 元信息（曲名/难度/谱师/编曲/曲绘作者）面板手动填写，曲名用工程信息自动填充。
-- 谱面名做**文件名基底**：空格→`-`、剔除非法字符；包内 `<基底>.json`、`<基底>.<音频扩展>`、`<基底>.<图扩展>` 与谱面名一致。
+- 谱面名做**文件名基底**：空格→`-`、剔除非法字符；包内谱面固定为 `chart.json`（兼容只认固定文件名的旧播放器），音频/曲绘仍用 `<基底>.<扩展>`。
 - 打包附带 `info.txt`（`#` + `Key: Value`，`load_info` 可读）、音频（`api.system.audioPath()` 取工程音频）、曲绘（用户外部选择）。
 
 ## 安装
@@ -34,8 +34,8 @@
 
 ```
 <基底>.pez
-├─ <基底>.json      # RPE chart（META / BPMList / judgeLineList）
-├─ info.txt          # # + Name/Song/Chart/Image/…
+├─ chart.json       # RPE chart（META / BPMList / judgeLineList）
+├─ info.txt          # # + Name/Song/Picture/Chart/Level/Composer/Charter/Illustration(+Illustrator)
 ├─ <基底>.<音频扩展>  # 工程音频
 └─ <基底>.<图扩展>    # 曲绘（可选）
 ```
