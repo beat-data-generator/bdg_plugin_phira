@@ -180,8 +180,37 @@ window.__bdgPluginRegister(function activate(api) {
     return i >= 0 ? n.slice(i).toLowerCase() : "";
   }
 
+  // BDG 的 BPM 轨：baseBpm + bpmPoints（beat>0，abs=绝对 BPM，mult=相对当前 BPM 的倍率）
+  // → RPE 顶层 BPMList（只接受绝对 BPM）。同拍重复点按 BDG tempoMap 的规则保留第一个。
+  function buildBpmList(s) {
+    var base = Number(s.baseBpm);
+    if (!Number.isFinite(base) || base <= 0) base = 120;
+    var list = [{ bpm: base, startTime: [0, 0, 1] }];
+    var points = (s.bpmPoints || [])
+      .filter(function (p) { return p && Number.isFinite(p.beat) && p.beat > 0; })
+      .slice()
+      .sort(function (a, b) { return a.beat - b.beat; });
+    var current = base;
+    var lastBeat = 0;
+    for (var i = 0; i < points.length; i++) {
+      var p = points[i];
+      if (p.beat <= lastBeat + 1e-9) continue;
+      var bpm;
+      if (api.project && typeof api.project.bpmAtBeat === "function") {
+        // 交给宿主计算，保证 abs/mult 与 BDG 自身的时间轴完全一致。
+        bpm = Number(api.project.bpmAtBeat(p.beat));
+      } else {
+        bpm = p.mode === "mult" ? current * Number(p.value) : Number(p.value);
+      }
+      if (!Number.isFinite(bpm) || bpm <= 0) continue;
+      list.push({ bpm: bpm, startTime: beatToTriple(p.beat, 192) });
+      current = bpm;
+      lastBeat = p.beat;
+    }
+    return list;
+  }
+
   function buildChart(s, audioPath) {
-    var bpm = s.baseBpm || 120;
     var offset = Math.round(s.offsetMs || 0);
     var base = chartBase(s);
     var audioName = extOf(audioPath) ? base + extOf(audioPath) : "";
@@ -218,7 +247,7 @@ window.__bdgPluginRegister(function activate(api) {
 
     return {
       META: meta,
-      BPMList: [{ bpm: bpm, startTime: [0, 0, 1] }],
+      BPMList: buildBpmList(s),
       judgeLineGroup: ["Default"],
       judgeLineList: judgeLines,
       blockAreaList: [],
@@ -276,6 +305,7 @@ window.__bdgPluginRegister(function activate(api) {
 
     var chart = buildChart(s, audioPath);
     var infoTxt = buildInfoTxt(s, audioPath);
+    log("BPM 段数: " + chart.BPMList.length + "（基础 " + (s.baseBpm || 120) + "）");
 
     api.system
       .saveFile({
